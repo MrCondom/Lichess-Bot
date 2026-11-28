@@ -36,20 +36,59 @@ def create_engine(engine_config: Configuration, game: Optional[model.Game] = Non
     """
     Create the engine.
 
-    Use in a with-block to automatically close the engine when exiting the game.
-
-    :param engine_config: The options for the engine.
-    :return: An engine. Either UCI, XBoard, or Homemade.
+    Standard chess uses the configured engine.
+    Supported chess variants use Fairy-Stockfish.
     """
     cfg = engine_config.engine
-    engine_path = os.path.abspath(os.path.join(cfg.dir, cfg.name))
     engine_type = cfg.protocol
+
+    fairy_variants = {
+        "antichess": "antichess",
+        "atomic": "atomic",
+        "chess960": "fischerandom",
+        "crazyhouse": "crazyhouse",
+        "horde": "horde",
+        "kingOfTheHill": "kingofthehill",
+        "racingKings": "racingkings",
+        "threeCheck": "3check",
+    }
+
+    is_variant = game is not None and game.variant not in ("standard", "fromPosition")
+
+    if is_variant:
+        if engine_type != "uci":
+            raise ValueError("Fairy-Stockfish requires the UCI protocol.")
+
+        if game.variant not in fairy_variants:
+            raise ValueError(f"Unsupported Fairy-Stockfish variant: {game.variant}")
+
+        engine_path = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "engines", "fairy-stockfish")
+        )
+
+        if not os.path.isfile(engine_path):
+            raise FileNotFoundError(f"Fairy-Stockfish not found: {engine_path}")
+
+        options = {
+            "Threads": 1,
+            "Hash": 128,
+            "Move Overhead": 100,
+            "UCI_ShowWDL": True,
+        }
+    else:
+        engine_path = os.path.abspath(os.path.join(cfg.dir, cfg.name))
+        options = remove_managed_options(
+            cfg.lookup(f"{engine_type}_options") or Configuration({})
+        )
+
     commands = []
     if cfg.interpreter:
         commands.append(cfg.interpreter)
         commands.extend(cfg.interpreter_options)
+
     commands.append(engine_path)
-    if cfg.engine_options:
+
+    if not is_variant and cfg.engine_options:
         for k, v in cfg.engine_options.items():
             commands.append(f"--{k}={v}" if v is not None else f"--{k}")
 
@@ -65,7 +104,7 @@ def create_engine(engine_config: Configuration, game: Optional[model.Game] = Non
     else:
         raise ValueError(
             f"    Invalid engine type: {engine_type}. Expected xboard, uci, or homemade.")
-    options = remove_managed_options(cfg.lookup(f"{engine_type}_options") or Configuration({}))
+
     logger.debug(f"Starting engine: {commands}")
     return Engine(commands, options, stderr, cfg.draw_or_resign, game, cwd=cfg.working_dir)
 
